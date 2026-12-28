@@ -348,3 +348,19 @@ h1 {
 @media (min-width:320px) { .display { margin-bottom: .2rem; } }
 @media (min-width:460px) { .display { width:95%; margin-left:1%; } }
 @media (min-width:768px) { .display { margin-bottom:1rem; } }
+
+/* Each completed calculation scrolls independently on narrow screens. */
+#ex .history-row {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-block: 3px;
+  line-height: 24px;
+}
+#ex .history-formula {
+  display: inline-block;
+  position: relative;
+  font-style: normal;
+  letter-spacing: .06em;
+}
+#ex .root-slot { visibility: visible; color: transparent; }
+#ex .root-line { pointer-events: none; }

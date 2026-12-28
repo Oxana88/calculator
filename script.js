@@ -67,11 +67,7 @@ let active = main
 let percentage = false
 let previous = null
 
-// The input retains the native caret, selection and mobile keyboard.
-// Decorations use character offsets in the same fixed-width font.
-function decorate(field) {
-  const {layer} = screens.get(field)
-  const text = field.value
+function analyzeRoots(text) {
   const stack = [], bars = []
   let depth = 0, maxDepth = 0
   function finish(end) {
@@ -98,19 +94,10 @@ function decorate(field) {
   }
   const count = stack.length
   while (stack.length) finish(text.length + count - stack.length + 1)
-  layer.replaceChildren()
-  const {box} = screens.get(field)
-  box.classList.toggle('formatted',Boolean(count || bars.length))
-  if (!count && !bars.length) {
-    field.style.paddingTop = field.style.paddingRight = ''
-    field.removeAttribute('aria-description')
-    return
-  }
-  const step = Math.min(4,14/Math.max(1,maxDepth))
-  const lift = maxDepth*step/2
-  field.style.paddingTop = 2*lift+'px'
+  return {bars,count,maxDepth}
+}
 
-  // Render the visible text and the pending parentheses in one inline flow.
+function renderSymbols(layer,text,bars) {
   const symbols = new Set(bars.map(bar=>bar.start-1))
   const fragment = document.createDocumentFragment()
   let last = 0
@@ -125,19 +112,9 @@ function decorate(field) {
   }
   fragment.append(text.slice(last))
   layer.append(fragment)
-  const full = layer.getBoundingClientRect().width
-  if (count) {
-    const hint = document.createElement('span')
-    hint.className = 'closing-hint'
-    hint.textContent = ')'.repeat(count)
-    layer.append(hint)
-  }
-  const width = field.getBoundingClientRect().width
-  const spare = Math.min(layer.getBoundingClientRect().width-full,width/3)
-  field.style.paddingRight = spare+'px'
-  layer.style.left = (Math.max(0,(width-full-spare)/2)-field.scrollLeft)+'px'
-  layer.style.top = (field.getBoundingClientRect().height/2+lift)+'px'
+}
 
+function drawRoots(layer,bars,maxDepth,step) {
   // One continuous SVG stroke forms both the hook and the overbar.
   const range = document.createRange()
   const offsets = new Map([[0,0]])
@@ -159,15 +136,72 @@ function decorate(field) {
   bars.sort((a,b)=>a.start-b.start).forEach((bar,index)=>{
     const slot = slots[index].getBoundingClientRect()
     const left = slot.left-origin
-    const w = slot.width
+    const w = slot.width - (parseFloat(getComputedStyle(slots[index]).letterSpacing) || 0)
     const top = -9-(maxDepth-bar.depth)*step
     const svg = document.createElementNS(svgNS,'svg')
     svg.setAttribute('class','root-line')
     const path = document.createElementNS(svgNS,'path')
     path.setAttribute('d',`M ${left+.5} -1 l ${w*.2} -1 L ${left+w*.53} 5 L ${left+w-.6} ${top} H ${offsets.get(bar.end)}`)
+    svg.setAttribute('aria-hidden','true')
     svg.append(path)
     layer.append(svg)
   })
+}
+
+// Completed expressions have real closing parentheses, never blinking hints.
+function historyExpression(value) {
+  const text = value.replace(/\s/g,'')
+  return text + ')'.repeat(analyzeRoots(text).count)
+}
+
+function appendHistory(label,result) {
+  const row = document.createElement('div')
+  row.className = 'history-row'
+  const formula = document.createElement('span')
+  formula.className = 'history-formula'
+  const {bars,maxDepth} = analyzeRoots(label)
+  if (maxDepth) row.style.paddingTop = (4*maxDepth)+'px'
+  renderSymbols(formula,label,bars)
+  row.append(formula,' = '+result)
+  historyBox.append(row)
+  drawRoots(formula,bars,maxDepth,4)
+  row.scrollLeft = row.scrollWidth
+}
+
+// The input retains the native caret, selection and mobile keyboard.
+// Decorations use character offsets in the same fixed-width font.
+function decorate(field) {
+  const {layer} = screens.get(field)
+  const text = field.value
+  const {bars,count,maxDepth} = analyzeRoots(text)
+  layer.replaceChildren()
+  const {box} = screens.get(field)
+  box.classList.toggle('formatted',Boolean(count || bars.length))
+  if (!count && !bars.length) {
+    field.style.paddingTop = field.style.paddingRight = ''
+    field.removeAttribute('aria-description')
+    return
+  }
+  const step = Math.min(4,14/Math.max(1,maxDepth))
+  const lift = maxDepth*step/2
+  field.style.paddingTop = 2*lift+'px'
+
+  // Render the visible text and the pending parentheses in one inline flow.
+  renderSymbols(layer,text,bars)
+  const full = layer.getBoundingClientRect().width
+  if (count) {
+    const hint = document.createElement('span')
+    hint.className = 'closing-hint'
+    hint.textContent = ')'.repeat(count)
+    layer.append(hint)
+  }
+  const width = field.getBoundingClientRect().width
+  const spare = Math.min(layer.getBoundingClientRect().width-full,width/3)
+  field.style.paddingRight = spare+'px'
+  layer.style.left = (Math.max(0,(width-full-spare)/2)-field.scrollLeft)+'px'
+  layer.style.top = (field.getBoundingClientRect().height/2+lift)+'px'
+
+  drawRoots(layer,bars,maxDepth,step)
   field.setAttribute('aria-description', count ? 'Осталось закрыть скобок: '+count : '')
 }
 for (const [field,label] of [[main,'Выражение'],[rate,'Процент'],[base,'Выражение для расчёта процента']]) {
@@ -246,7 +280,7 @@ function startPercent(shortcut=false) {
 
 function getResult() {
   clearError()
-  const label = percentage ? rate.value+' % от '+base.value : main.value
+  const label = percentage ? historyExpression(rate.value)+' % от '+historyExpression(base.value) : historyExpression(main.value)
   try {
     const value = percentage
       ? evaluate(rate.value)*evaluate(base.value)/100
@@ -256,7 +290,7 @@ function getResult() {
     const result = value.toLocaleString('en-US',{
       useGrouping:false, minimumFractionDigits:digits, maximumFractionDigits:digits
     }).replace(/^-0(\.0+)?$/, '0$1')
-    historyBox.append(document.createElement('br'),label+' = '+result)
+    appendHistory(label,result)
     clearFields()
     setField(main,result)
     previous = String(value)
